@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>Admin - Nông Trại 2D</title>
+<style>
+*{box-sizing:border-box;font-family:system-ui,sans-serif}
+body{margin:0;background:#f4efe0;padding:20px;color:#1d2b1d}
+.wrap{max-width:1000px;margin:0 auto;display:grid;gap:20px}
+h1{margin:0;color:#2e4a22}
+.card{background:#fffdf7;border:2px solid #c9b896;border-radius:12px;padding:16px;box-shadow:0 4px 16px rgba(0,0,0,.08)}
+.card h2{margin:0 0 12px;font-size:16px;color:#5b5343}
+label{display:block;font-size:13px;margin-bottom:4px;color:#5b5343;font-weight:600}
+input,textarea{width:100%;padding:9px;border:1px solid #c9b896;border-radius:8px;font-size:14px;margin-bottom:10px;background:#fff}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.btn{background:#2f703b;color:#fff;border:0;border-radius:8px;padding:10px 18px;font-weight:700;font-size:14px;cursor:pointer}
+.btn:disabled{background:#9db0a0;cursor:not-allowed}
+.btn.alt{background:#6d583c}
+.btn.danger{background:#c0392b}
+.preview{width:100%;max-height:200px;object-fit:contain;background:#efe8d6;border-radius:8px;margin-bottom:10px;display:none}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{padding:8px;border-bottom:1px solid #e0d5b8;text-align:left}
+th{background:#f0e8d0;color:#5b5343;font-weight:700}
+td img{width:48px;height:36px;object-fit:cover;border-radius:6px;background:#e6dec8;display:block}
+.status{padding:8px 12px;border-radius:8px;font-size:13px;margin-bottom:12px;display:none}
+.status.ok{background:#d4edda;color:#155724;display:block}
+.status.err{background:#f8d7da;color:#721c24;display:block}
+.status.info{background:#d1ecf1;color:#0c5460;display:block}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>🌾 Quản trị Nông Trại 2D</h1>
+  <div id="status" class="status"></div>
+
+  <div class="card">
+    <h2>➕ Thêm / Sửa cây trồng</h2>
+    <div class="row">
+      <div><label>ID (duy nhất)</label><input id="cropId" placeholder="vd: seed-ngo"/></div>
+      <div><label>Tên hiển thị</label><input id="cropName" placeholder="vd: Hạt Ngô Ngọt"/></div>
+    </div>
+    <div class="row">
+      <div><label>Phần thưởng xu</label><input id="cropReward" type="number" value="50"/></div>
+      <div><label>Thời gian xem (giây)</label><input id="cropView" type="number" value="5"/></div>
+    </div>
+    <label>URL hình ảnh (hoặc tải file bên dưới)</label>
+    <input id="cropImageUrl" placeholder="https://..."/>
+    <label>Tải file ảnh</label>
+    <input id="cropImageFile" type="file" accept="image/*"/>
+    <img id="preview" class="preview"/>
+    <button class="btn" id="saveBtn">💾 Xác nhận & Lưu lên Supabase</button>
+  </div>
+
+  <div class="card">
+    <h2>📋 Danh sách cây trồng hiện có</h2>
+    <table>
+      <thead><tr><th>Ảnh</th><th>ID</th><th>Tên</th><th>Xu</th><th>Giây</th><th></th></tr></thead>
+      <tbody id="cropList"></tbody>
+    </table>
+  </div>
+</div>
+
+<script type="module">
+import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
+
+const SUPABASE_URL = 'https://lluvexytbspdlqkytnrb.supabase.co';
+const SUPABASE_KEY = 'sb_publishable_yh8lOMmNA--UTbsbluCfKw_KT2XPqJA';
+const supabase = createClient(SUPABASE_URL, SUPABASE_KEY);
+
+const $ = id => document.getElementById(id);
+const statusEl = $('status'), preview = $('preview'), cropList = $('cropList');
+let pendingImage = null;
+
+function showStatus(msg, type='ok'){ statusEl.textContent=msg; statusEl.className='status '+type; setTimeout(()=>{ if(statusEl.textContent===msg){statusEl.className='status'} },4000); }
+
+$('cropImageUrl').oninput = e => {
+  const v = e.target.value.trim();
+  if(v){ pendingImage = v; preview.src = v; preview.style.display='block'; }
+};
+$('cropImageFile').onchange = e => {
+  const f = e.target.files[0]; if(!f) return;
+  const reader = new FileReader();
+  reader.onload = ev => { pendingImage = ev.target.result; preview.src = pendingImage; preview.style.display='block'; };
+  reader.readAsDataURL(f);
+};
+
+async function loadList(){
+  try{
+    const { data, error } = await supabase.from('catalog').select('*').order('id');
+    if(error) throw error;
+    cropList.innerHTML = '';
+    if(!data || !data.length){ cropList.innerHTML = '<tr><td colspan="6" style="text-align:center;color:#888">Chưa có cây nào</td></tr>'; return; }
+    data.forEach(r => {
+      const tr = document.createElement('tr');
+      tr.innerHTML = `<td><img src="${r.image_data||''}"/></td><td>${r.id}</td><td>${r.name}</td><td>${r.reward_coins}</td><td>${r.view_seconds}s</td><td><button class="btn danger" data-id="${r.id}">Xóa</button></td>`;
+      tr.querySelector('button').onclick = async () => {
+        if(!confirm(`Xóa "${r.name}"?`)) return;
+        const { error } = await supabase.from('catalog').delete().eq('id', r.id);
+        if(error) showStatus('Lỗi: '+error.message,'err');
+        else { showStatus('✅ Đã xóa'); loadList(); }
+      };
+      cropList.appendChild(tr);
+    });
+  }catch(e){ showStatus('Lỗi tải danh sách: '+e.message,'err'); }
+}
+
+$('saveBtn').onclick = async () => {
+  const id = $('cropId').value.trim();
+  const name = $('cropName').value.trim();
+  const rewardCoins = Number($('cropReward').value) || 50;
+  const viewSeconds = Number($('cropView').value) || 5;
+  const image = pendingImage || $('cropImageUrl').value.trim();
+  if(!id || !name){ showStatus('⚠️ Cần nhập ID và Tên','err'); return; }
+  if(!image){ showStatus('⚠️ Cần có ảnh (URL hoặc file)','err'); return; }
+
+  $('saveBtn').disabled = true;
+  showStatus('Đang lưu...','info');
+  try{
+    const { error } = await supabase.from('catalog').upsert({
+      id, name, reward_coins: rewardCoins, view_seconds: viewSeconds,
+      image_data: image, updated_at: new Date().toISOString()
+    });
+    if(error) throw error;
+    showStatus(`✅ Đã lưu "${name}" lên Supabase`);
+    $('cropId').value=''; $('cropName').value=''; $('cropImageUrl').value=''; $('cropImageFile').value='';
+    pendingImage=null; preview.style.display='none';
+    loadList();
+  }catch(e){ showStatus('❌ Lỗi: '+e.message,'err'); }
+  finally{ $('saveBtn').disabled = false; }
+};
+
+loadList();
+</script>
+</body>
+</html>
